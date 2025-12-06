@@ -1,10 +1,11 @@
 """
 Todo API routes
 """
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, Response
 from backend.database import db
 from backend.models import Todo, User
 from backend.services.notification_service import NotificationService
+from backend.services.export_service import ExportService
 from datetime import datetime
 import os
 
@@ -212,4 +213,78 @@ def get_stats():
         
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+@todo_bp.route('/export', methods=['GET'])
+def export_todos():
+    """Export todos in various formats (JSON, CSV, PDF) with optional filters"""
+    try:
+        # Get format parameter (default to JSON)
+        format_param = request.args.get('format', 'json').lower()
+        
+        # Validate format
+        if format_param not in ['json', 'csv', 'pdf']:
+            return jsonify({
+                'error': f'Invalid format. Supported formats: json, csv, pdf'
+            }), 400
+        
+        # Get query parameters (same filters as get_todos)
+        completed = request.args.get('completed')
+        priority = request.args.get('priority')
+        category = request.args.get('category')
+        user_id = request.args.get('user_id', type=int)
+        search = request.args.get('search')
+        
+        # Build query (same logic as get_todos)
+        query = Todo.query
+        
+        if completed is not None:
+            query = query.filter(Todo.completed == (completed.lower() == 'true'))
+        
+        if priority:
+            query = query.filter(Todo.priority == priority)
+        
+        if category:
+            query = query.filter(Todo.category == category)
+        
+        if user_id:
+            query = query.filter(Todo.user_id == user_id)
+        
+        if search:
+            query = query.filter(
+                (Todo.title.contains(search)) | 
+                (Todo.description.contains(search))
+            )
+        
+        todos = query.order_by(Todo.created_at.desc()).all()
+        
+        # Generate export based on format
+        try:
+            if format_param == 'json':
+                export_data = ExportService.export_json(todos)
+            elif format_param == 'csv':
+                export_data = ExportService.export_csv(todos)
+            elif format_param == 'pdf':
+                export_data = ExportService.export_pdf(todos)
+            
+            # Generate filename with timestamp
+            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            filename = f'todos_export_{timestamp}.{format_param}'
+            
+            # Return file response
+            return Response(
+                export_data,
+                mimetype=ExportService.get_mime_type(format_param),
+                headers={
+                    'Content-Disposition': f'attachment; filename={filename}'
+                }
+            )
+            
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 500
+        except Exception as e:
+            return jsonify({'error': f'Error generating {format_param} export: {str(e)}'}), 500
+        
+    except Exception as e:
+        return jsonify({'error': f'Export failed: {str(e)}'}), 500
 
